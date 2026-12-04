@@ -3,6 +3,7 @@
 #![allow(clippy::cast_ptr_alignment)]
 
 use libc;
+use mach2::{dyld, loader::mach_header};
 
 use crate::Segment as SegmentTrait;
 use crate::SharedLibrary as SharedLibraryTrait;
@@ -13,7 +14,6 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Mutex;
-use std::usize;
 
 const LC_UUID: u32 = 27;
 
@@ -163,7 +163,7 @@ enum MachType {
 }
 
 impl MachType {
-    unsafe fn from_header_ptr(header: *const libc::mach_header) -> Option<MachType> {
+    unsafe fn from_header_ptr(header: *const mach_header) -> Option<MachType> {
         header.as_ref().and_then(|header| match header.magic {
             libc::MH_MAGIC => Some(MachType::Mach32),
             libc::MH_MAGIC_64 => Some(MachType::Mach64),
@@ -172,16 +172,24 @@ impl MachType {
     }
 }
 
+// The 64-bit Mach-O header adds a trailing reserved word to mach_header.
+// mach2 0.4 exposes the common header and supports this crate's Rust minimum.
+#[repr(C)]
+struct MachHeader64 {
+    common: mach_header,
+    _reserved: u32,
+}
+
 enum MachHeader<'a> {
-    Header32(&'a libc::mach_header),
-    Header64(&'a libc::mach_header_64),
+    Header32(&'a mach_header),
+    Header64(&'a MachHeader64),
 }
 
 impl<'a> MachHeader<'a> {
-    unsafe fn from_header_ptr(header: *const libc::mach_header) -> Option<MachHeader<'a>> {
+    unsafe fn from_header_ptr(header: *const mach_header) -> Option<MachHeader<'a>> {
         MachType::from_header_ptr(header).and_then(|ty| match ty {
             MachType::Mach32 => header.as_ref().map(MachHeader::Header32),
-            MachType::Mach64 => (header as *const libc::mach_header_64)
+            MachType::Mach64 => (header as *const MachHeader64)
                 .as_ref()
                 .map(MachHeader::Header64),
         })
@@ -236,7 +244,7 @@ impl<'a> SharedLibraryTrait for SharedLibrary<'a> {
         match self.header {
             MachHeader::Header32(header) => {
                 let num_commands = header.ncmds;
-                let header = header as *const libc::mach_header;
+                let header = header as *const mach_header;
                 let commands = unsafe { header.offset(1) as *const libc::load_command };
                 SegmentIter {
                     phantom: PhantomData,
@@ -245,8 +253,8 @@ impl<'a> SharedLibraryTrait for SharedLibrary<'a> {
                 }
             }
             MachHeader::Header64(header) => {
-                let num_commands = header.ncmds;
-                let header = header as *const libc::mach_header_64;
+                let num_commands = header.common.ncmds;
+                let header = header as *const MachHeader64;
                 let commands = unsafe { header.offset(1) as *const libc::load_command };
                 SegmentIter {
                     phantom: PhantomData,
@@ -271,14 +279,14 @@ impl<'a> SharedLibraryTrait for SharedLibrary<'a> {
         // else adds or removes shared libraries while we are iterating them.
         let _dyld_lock = DYLD_LOCK.lock();
 
-        let count = unsafe { libc::_dyld_image_count() };
+        let count = unsafe { dyld::_dyld_image_count() };
 
         for image_idx in 0..count {
             let (header, slide, name) = unsafe {
                 (
-                    libc::_dyld_get_image_header(image_idx),
-                    libc::_dyld_get_image_vmaddr_slide(image_idx),
-                    libc::_dyld_get_image_name(image_idx),
+                    dyld::_dyld_get_image_header(image_idx),
+                    dyld::_dyld_get_image_vmaddr_slide(image_idx),
+                    dyld::_dyld_get_image_name(image_idx),
                 )
             };
 

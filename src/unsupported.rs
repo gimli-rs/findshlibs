@@ -7,7 +7,6 @@ use crate::{Bias, IterationControl, SharedLibraryId, Svma};
 
 use std::ffi::OsStr;
 use std::marker::PhantomData;
-use std::usize;
 
 /// An unsupported segment
 #[derive(Debug)]

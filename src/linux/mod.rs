@@ -18,7 +18,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::ffi::OsStringExt;
 use std::panic;
 use std::slice;
-use std::usize;
 
 #[cfg(target_pointer_width = "32")]
 type Phdr = libc::Elf32_Phdr;
