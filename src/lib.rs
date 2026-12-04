@@ -111,7 +111,6 @@ pub mod windows;
 
 use std::ffi::OsStr;
 use std::fmt::{self, Debug};
-use std::usize;
 
 pub mod unsupported;
 

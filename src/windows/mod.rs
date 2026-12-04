@@ -11,7 +11,6 @@ use std::mem;
 use std::os::windows::ffi::OsStringExt;
 use std::ptr;
 use std::slice;
-use std::usize;
 
 use winapi::ctypes::c_char;
 use winapi::shared::minwindef::{HMODULE, MAX_PATH};
