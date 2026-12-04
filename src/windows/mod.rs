@@ -8,24 +8,30 @@ use std::ffi::{CStr, OsStr, OsString};
 use std::fmt;
 use std::marker::PhantomData;
 use std::mem;
+use std::os::raw::c_char;
 use std::os::windows::ffi::OsStringExt;
 use std::ptr;
 use std::slice;
 use std::usize;
 
-use winapi::ctypes::c_char;
-use winapi::shared::minwindef::{HMODULE, MAX_PATH};
-use winapi::um::libloaderapi::{FreeLibrary, LoadLibraryExW, LOAD_LIBRARY_AS_DATAFILE};
-use winapi::um::memoryapi::VirtualQuery;
-use winapi::um::processthreadsapi::GetCurrentProcess;
-use winapi::um::psapi::{
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE, MAX_PATH};
+#[cfg(target_pointer_width = "32")]
+use windows_sys::Win32::System::Diagnostics::Debug::IMAGE_NT_HEADERS32 as ImageNtHeaders;
+#[cfg(target_pointer_width = "64")]
+use windows_sys::Win32::System::Diagnostics::Debug::IMAGE_NT_HEADERS64 as ImageNtHeaders;
+use windows_sys::Win32::System::Diagnostics::Debug::{
+    IMAGE_DEBUG_DIRECTORY, IMAGE_DEBUG_TYPE_CODEVIEW, IMAGE_DIRECTORY_ENTRY_DEBUG,
+    IMAGE_SCN_CNT_CODE, IMAGE_SECTION_HEADER,
+};
+use windows_sys::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_AS_DATAFILE};
+use windows_sys::Win32::System::Memory::{VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT};
+use windows_sys::Win32::System::ProcessStatus::{
     EnumProcessModules, GetModuleFileNameExW, GetModuleInformation, MODULEINFO,
 };
-use winapi::um::winnt::{
-    IMAGE_DEBUG_DIRECTORY, IMAGE_DEBUG_TYPE_CODEVIEW, IMAGE_DIRECTORY_ENTRY_DEBUG,
-    IMAGE_DOS_HEADER, IMAGE_DOS_SIGNATURE, IMAGE_NT_HEADERS, IMAGE_NT_SIGNATURE,
-    IMAGE_SCN_CNT_CODE, IMAGE_SECTION_HEADER, MEMORY_BASIC_INFORMATION, MEM_COMMIT,
+use windows_sys::Win32::System::SystemServices::{
+    IMAGE_DOS_HEADER, IMAGE_DOS_SIGNATURE, IMAGE_NT_SIGNATURE,
 };
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 // This is 'RSDS'.
 const CV_SIGNATURE: u32 = 0x5344_5352;
@@ -65,7 +71,7 @@ impl<'a> SegmentTrait for Segment<'a> {
 
     #[inline]
     fn len(&self) -> usize {
-        *unsafe { self.section.Misc.VirtualSize() } as usize
+        unsafe { self.section.Misc.VirtualSize as usize }
     }
 }
 
@@ -140,9 +146,9 @@ impl<'a> SharedLibrary<'a> {
         }
     }
 
-    fn nt_headers(&self) -> Option<&IMAGE_NT_HEADERS> {
+    fn nt_headers(&self) -> Option<&ImageNtHeaders> {
         self.dos_header().and_then(|dos_header| {
-            let nt_headers: &IMAGE_NT_HEADERS =
+            let nt_headers: &ImageNtHeaders =
                 unsafe { &*(self.module_base().offset(dos_header.e_lfanew as isize) as *const _) };
             if nt_headers.Signature == IMAGE_NT_SIGNATURE {
                 Some(nt_headers)
@@ -235,8 +241,7 @@ impl<'a> SharedLibraryTrait for SharedLibrary<'a> {
 
     fn segments(&self) -> Self::SegmentIter {
         let sections = self.nt_headers().map(|nt_headers| unsafe {
-            let base =
-                (nt_headers as *const _ as *const u8).add(mem::size_of::<IMAGE_NT_HEADERS>());
+            let base = (nt_headers as *const _ as *const u8).add(mem::size_of::<ImageNtHeaders>());
             slice::from_raw_parts(
                 base as *const IMAGE_SECTION_HEADER,
                 nt_headers.FileHeader.NumberOfSections as usize,
@@ -277,13 +282,10 @@ impl<'a> SharedLibraryTrait for SharedLibrary<'a> {
 
         for module in modules {
             unsafe {
-                let mut module_path = vec![0u16; MAX_PATH + 1];
-                let module_path_len = GetModuleFileNameExW(
-                    proc,
-                    module,
-                    module_path.as_mut_ptr(),
-                    MAX_PATH as u32 + 1,
-                ) as usize;
+                let mut module_path = vec![0u16; MAX_PATH as usize + 1];
+                let module_path_len =
+                    GetModuleFileNameExW(proc, module, module_path.as_mut_ptr(), MAX_PATH + 1)
+                        as usize;
                 if module_path_len == 0 {
                     continue;
                 }
